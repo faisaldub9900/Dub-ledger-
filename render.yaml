@@ -4,7 +4,8 @@ services:
     runtime: docker
     dockerContext: ./backend
     dockerfilePath: ./backend/Dockerfile
-    healthCheckPath: /health
+    healthCheckPath: /ready
+    maxShutdownDelaySeconds: 30
     plan: starter
     envVars:
       - key: NODE_ENV
@@ -33,3 +34,4 @@ databases:
     plan: basic-256mb
     databaseName: dub_ledger
     user: dub_app
+    postgresMajorVersion: "16"
