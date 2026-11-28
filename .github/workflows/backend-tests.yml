@@ -8,10 +8,12 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/backend-tests.yml'
+      - 'render.yaml'
   pull_request:
     paths:
       - 'backend/**'
       - '.github/workflows/backend-tests.yml'
+      - 'render.yaml'
 
 permissions:
   contents: read
@@ -63,3 +65,6 @@ jobs:
         run: npm run owner:bootstrap
       - name: Run unit and PostgreSQL integration tests
         run: npm test
+      - name: Build production Docker image
+        working-directory: .
+        run: docker build --tag dub-digital-api:ci ./backend
