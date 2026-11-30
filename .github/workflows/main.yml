@@ -204,7 +204,7 @@ jobs:
           retention-days: 14
 
       - name: Upload ISO to Google Drive (optional)
-        if: ${{ vars.GDRIVE_UPLOAD_ENABLED == 'true' && secrets.GDRIVE_SERVICE_ACCOUNT_JSON != '' }}
+        if: ${{ vars.GDRIVE_UPLOAD_ENABLED == 'true' }}
         shell: bash
         env:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
@@ -212,6 +212,7 @@ jobs:
           EDITION: ${{ matrix.edition }}
         run: |
           set -euo pipefail
+          test -n "$GDRIVE_SERVICE_ACCOUNT_JSON" || { echo "Add GDRIVE_SERVICE_ACCOUNT_JSON as a repository secret before enabling Drive upload."; exit 1; }
           apt-get update
           apt-get install -y rclone
           umask 077
