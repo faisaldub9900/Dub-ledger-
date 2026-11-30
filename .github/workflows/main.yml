@@ -1,4 +1,4 @@
-name: Build DUB LEDGER 12.1 ISO
+name: Build DUB LEDGER Lite and Pro ISO
 
 on:
   workflow_dispatch:
@@ -11,11 +11,20 @@ permissions:
 
 jobs:
   build:
+    name: Build DUB LEDGER ${{ matrix.edition }} ISO
     runs-on: ubuntu-24.04
     container:
       image: debian:trixie
       options: --privileged
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Lite
+            extra_packages: ""
+          - edition: Pro
+            extra_packages: "libreoffice-writer libreoffice-calc libreoffice-impress vlc gimp p7zip-full file-roller gnome-disk-utility timeshift"
 
     steps:
       - name: Checkout repository
@@ -24,32 +33,35 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y \
-            unzip xorriso squashfs-tools \
-            debootstrap live-build \
-            grub-pc-bin grub-efi-amd64-bin \
-            mtools dosfstools isolinux \
-            syslinux-common rsync wget curl git
+          apt-get install -y unzip xorriso squashfs-tools debootstrap live-build grub-pc-bin grub-efi-amd64-bin mtools dosfstools isolinux syslinux-common rsync wget curl git ca-certificates
 
       - name: Extract DUB LEDGER Build Kit
-        run: |
-          set -eux
-          mkdir -p buildkit
-          ZIP=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
-          test -n "$ZIP"
-          unzip -q "$ZIP" -d buildkit
-          SCRIPT=$(find buildkit -name BUILD-LINUX.sh | head -n 1)
-          test -n "$SCRIPT"
-          BUILD_DIR=$(dirname "$SCRIPT")
-          echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
-          echo "Build script: $SCRIPT"
-          find "$BUILD_DIR" -maxdepth 2 -type f | sort | head -200
-
-      - name: Add Wi-Fi, LAN, firmware and desktop network manager packages
         shell: bash
         run: |
           set -euxo pipefail
+          mkdir -p buildkit
+          ZIP=$(find . -maxdepth 1 -iname '*.zip' -print -quit)
+          test -n "$ZIP"
+          unzip -q "$ZIP" -d buildkit
+          SCRIPT=$(find buildkit -name BUILD-LINUX.sh -print -quit)
+          test -n "$SCRIPT"
+          BUILD_DIR=$(dirname "$SCRIPT")
+          echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+          echo "Found build kit at $BUILD_DIR"
+
+      - name: Configure edition package profile
+        shell: bash
+        env:
+          EDITION: ${{ matrix.edition }}
+          EXTRA_PACKAGES: ${{ matrix.extra_packages }}
+        run: |
+          set -euxo pipefail
           mkdir -p "$BUILD_DIR/config/package-lists"
+          if [ "$EDITION" = "Pro" ]; then
+            printf '%s\n' $EXTRA_PACKAGES > "$BUILD_DIR/config/package-lists/dub-ledger-pro.list.chroot"
+          else
+            : > "$BUILD_DIR/config/package-lists/dub-ledger-lite.list.chroot"
+          fi
           cat > "$BUILD_DIR/config/package-lists/dub-ledger-network.list.chroot" <<'PACKAGES'
           network-manager
           network-manager-gnome
@@ -71,23 +83,18 @@ jobs:
           firmware-brcm80211
           firmware-mediatek
           PACKAGES
-          echo "Added common Wi-Fi/LAN, hotspot/modem and firmware packages."
-          echo "Actual adapter support still depends on the computer's hardware and firmware availability."
 
-      - name: Add Edge and app launchers
+      - name: Add Edge and web app launchers
         shell: bash
         run: |
           set -euxo pipefail
-          mkdir -p "$BUILD_DIR/config/hooks/live"
-          mkdir -p "$BUILD_DIR/config/includes.chroot/usr/share/applications"
-          mkdir -p "$BUILD_DIR/config/package-lists"
+          mkdir -p "$BUILD_DIR/config/hooks/live" "$BUILD_DIR/config/includes.chroot/usr/share/applications"
           cat > "$BUILD_DIR/config/package-lists/dub-ledger-desktop-apps.list.chroot" <<'PACKAGES'
           curl
           wget
           ca-certificates
           desktop-file-utils
           xdg-utils
-          network-manager-gnome
           PACKAGES
           cat > "$BUILD_DIR/config/hooks/live/0100-install-edge-and-app-launchers.hook.chroot" <<'HOOK'
           #!/bin/sh
@@ -97,10 +104,9 @@ jobs:
           if wget -q -O "$tmp_deb" "https://packages.microsoft.com/repos/edge/pool/main/m/microsoft-edge-stable/microsoft-edge-stable_amd64.deb"; then
             apt-get install -y "$tmp_deb" || apt-get -f install -y
           else
-            echo "Microsoft Edge package download failed; browser web shortcuts will still be installed."
+            echo "Edge download failed; continuing without Edge."
           fi
           rm -f "$tmp_deb"
-          mkdir -p /usr/share/applications
           make_link() {
             name="$1"; url="$2"; file="$3"
             cat > "/usr/share/applications/$file.desktop" <<EOF
@@ -120,7 +126,6 @@ jobs:
           make_link "WhatsApp" "https://web.whatsapp.com/" "dub-whatsapp"
           make_link "Facebook" "https://www.facebook.com/" "dub-facebook"
           make_link "Messenger" "https://www.messenger.com/" "dub-messenger"
-          make_link "Google Play Store (Web)" "https://play.google.com/store" "dub-play-store-web"
           HOOK
           chmod +x "$BUILD_DIR/config/hooks/live/0100-install-edge-and-app-launchers.hook.chroot"
           cat > "$BUILD_DIR/config/includes.chroot/usr/share/applications/dub-edge.desktop" <<'DESKTOP'
@@ -134,107 +139,79 @@ jobs:
           Terminal=false
           Categories=Network;WebBrowser;
           DESKTOP
-          cat > "$BUILD_DIR/config/includes.chroot/usr/share/applications/dub-chrome.desktop" <<'DESKTOP'
-          [Desktop Entry]
-          Version=1.0
-          Type=Application
-          Name=Google Chrome
-          Comment=Google Chrome browser
-          Exec=google-chrome-stable %U
-          Icon=google-chrome
-          Terminal=false
-          Categories=Network;WebBrowser;
-          DESKTOP
-          echo "Added Edge install hook and web launchers for YouTube, TikTok, WhatsApp, Facebook, Messenger and Play Store website."
-          echo "Play Store is a web shortcut only; native Android Play Store support is not claimed."
-          echo "Chrome remains supplied by the build kit's existing Chrome installer."
 
-      - name: Fix live-build auto config recursion
-        run: |
-          set -eux
-          AUTO_CONFIG="$BUILD_DIR/auto/config"
-          if [ -f "$AUTO_CONFIG" ]; then
-            echo "Original auto/config:"
-            sed -n '1,180p' "$AUTO_CONFIG"
-            # Debian live-build's auto/config must call "lb config noauto"
-            # so that lb does not recursively execute auto/config forever.
-            sed -i -E 's/^([[:space:]]*)lb[[:space:]]+config([[:space:]]|$)/\1lb config noauto\2/' "$AUTO_CONFIG"
-            chmod +x "$AUTO_CONFIG"
-            # neofetch is no longer available in Debian Trixie; remove it from
-            # any live-build package list so the image can continue building.
-            find "$BUILD_DIR" -type f ! -name '*.zip' -exec sed -i -E 's/(^|[[:space:]])neofetch([[:space:]]|$)/ /g' {} +
-            if grep -Rni --exclude='*.zip' neofetch "$BUILD_DIR"; then
-              echo "neofetch reference remains in build files"
-              exit 1
-            fi
-            echo "Patched auto/config:"
-            sed -n '1,180p' "$AUTO_CONFIG"
-            if grep -Eq '^[[:space:]]*lb[[:space:]]+config[[:space:]]*$' "$AUTO_CONFIG"; then
-              echo "Unpatched recursive lb config command remains"
-              exit 1
-            fi
-          else
-            echo "No auto/config file found at expected path"
-            find "$BUILD_DIR" -path '*/auto/config' -type f -print
-          fi
-
-      - name: Build ISO
-        run: |
-          set -eux
-          cd "$BUILD_DIR"
-          chmod +x BUILD-LINUX.sh
-          ./BUILD-LINUX.sh
-
-      - name: Verify ISO contents and identify operating system
+      - name: Fix live-build auto config recursion and obsolete packages
         shell: bash
         run: |
           set -euxo pipefail
-          ISO=$(find "$BUILD_DIR" -type f -iname '*.iso' | head -n 1)
-          test -n "$ISO"
-          mkdir -p validation
-          {
-            echo "DUB LEDGER 12.1 ISO validation"
-            echo "ISO file: $ISO"
-            echo "File size: $(stat -c '%s bytes' "$ISO")"
-            echo
-            echo "ISO volume information:"
-            xorriso -indev "$ISO" -pvd_info 2>&1 || true
-            echo
-            echo "ISO file listing (first 100 entries):"
-            xorriso -indev "$ISO" -find / -type f -exec lsdl 2>&1 | head -100 || true
-          } > validation/iso-validation.txt
-          mkdir -p validation/rootfs
-          if xorriso -osirrox on -indev "$ISO" -extract /live/filesystem.squashfs validation/filesystem.squashfs >/dev/null 2>&1; then
-            unsquashfs -cat validation/filesystem.squashfs etc/os-release > validation/os-release.txt
-            cat validation/os-release.txt >> validation/iso-validation.txt
-            cp validation/os-release.txt validation/rootfs-os-release.txt
-          else
-            echo "Could not locate /live/filesystem.squashfs; OS identity was not verified." | tee -a validation/iso-validation.txt
-            exit 1
+          AUTO_CONFIG="$BUILD_DIR/auto/config"
+          if [ -f "$AUTO_CONFIG" ]; then
+            sed -i -E 's/^([[:space:]]*)lb[[:space:]]+config([[:space:]]|$)/\1lb config noauto\2/' "$AUTO_CONFIG"
+            chmod +x "$AUTO_CONFIG"
+            find "$BUILD_DIR" -type f ! -name '*.zip' -exec sed -i -E 's/(^|[[:space:]])neofetch([[:space:]]|$)/ /g' {} +
+            if grep -Rni --exclude='*.zip' neofetch "$BUILD_DIR"; then
+              echo "Obsolete neofetch reference remains"; exit 1
+            fi
           fi
-          echo "ISO content inspection completed. Review os-release before calling this a Windows installer."
 
-      - name: Upload ISO
+      - name: Build ISO
+        shell: bash
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          set -euxo pipefail
+          cd "$BUILD_DIR"
+          chmod +x BUILD-LINUX.sh
+          ./BUILD-LINUX.sh
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          ISO=$(find . -type f -iname '*.iso' -print -quit)
+          test -n "$ISO"
+          cp "$ISO" "$GITHUB_WORKSPACE/output/DUB-LEDGER-${EDITION}-12.1.iso"
+
+      - name: Verify ISO and record operating system identity
+        shell: bash
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          set -euxo pipefail
+          ISO="$GITHUB_WORKSPACE/output/DUB-LEDGER-${EDITION}-12.1.iso"
+          mkdir -p "$GITHUB_WORKSPACE/validation"
+          xorriso -indev "$ISO" -pvd_info > "$GITHUB_WORKSPACE/validation/${EDITION}-iso-volume.txt" 2>&1 || true
+          mkdir -p "$GITHUB_WORKSPACE/validation/${EDITION}-root"
+          xorriso -osirrox on -indev "$ISO" -extract /live/filesystem.squashfs "$GITHUB_WORKSPACE/validation/${EDITION}-filesystem.squashfs" >/dev/null 2>&1
+          unsquashfs -cat "$GITHUB_WORKSPACE/validation/${EDITION}-filesystem.squashfs" etc/os-release > "$GITHUB_WORKSPACE/validation/${EDITION}-os-release.txt"
+          sha256sum "$ISO" > "$GITHUB_WORKSPACE/output/DUB-LEDGER-${EDITION}-12.1-SHA256SUMS.txt"
+          {
+            echo "Edition: ${EDITION}"
+            echo "ISO size: $(stat -c '%s bytes' "$ISO")"
+            echo "SHA-256:"
+            sha256sum "$ISO"
+            echo
+            echo "OS identity:"
+            cat "$GITHUB_WORKSPACE/validation/${EDITION}-os-release.txt"
+          } > "$GITHUB_WORKSPACE/validation/${EDITION}-validation.txt"
+
+      - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DUB-LEDGER-12.1-ISO
+          name: DUB-LEDGER-${{ matrix.edition }}-12.1-ISO
           path: |
-            **/*.iso
-            validation/iso-validation.txt
-            validation/os-release.txt
+            output/DUB-LEDGER-${{ matrix.edition }}-12.1.iso
+            output/DUB-LEDGER-${{ matrix.edition }}-12.1-SHA256SUMS.txt
+            validation/${{ matrix.edition }}-validation.txt
+            validation/${{ matrix.edition }}-os-release.txt
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload ISO to Google Drive (optional)
-        if: ${{ vars.GDRIVE_UPLOAD_ENABLED == 'true' }}
+        if: ${{ vars.GDRIVE_UPLOAD_ENABLED == 'true' && secrets.GDRIVE_SERVICE_ACCOUNT_JSON != '' }}
         shell: bash
         env:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
-          GDRIVE_FOLDER_ID: ${{ vars.GDRIVE_FOLDER_ID }}
+          GDRIVE_FOLDER_ID: "1G3NXtf0Kd3vAXNySBxGTvBBzDs1-kyDV"
+          EDITION: ${{ matrix.edition }}
         run: |
           set -euo pipefail
-          test -n "$GDRIVE_SERVICE_ACCOUNT_JSON" || { echo "Missing GDRIVE_SERVICE_ACCOUNT_JSON secret"; exit 1; }
-          test -n "$GDRIVE_FOLDER_ID" || { echo "Missing GDRIVE_FOLDER_ID repository variable"; exit 1; }
           apt-get update
           apt-get install -y rclone
           umask 077
@@ -242,4 +219,4 @@ jobs:
           trap 'rm -f "$KEY_FILE"' EXIT
           printf '%s' "$GDRIVE_SERVICE_ACCOUNT_JSON" > "$KEY_FILE"
           rclone config create dubdrive drive service_account_file "$KEY_FILE" root_folder_id "$GDRIVE_FOLDER_ID"
-          rclone copy output dubdrive: --drive-chunk-size 64M --retries 10 --low-level-retries 20 --retries-sleep 10s --transfers 2 --checkers 4 --progress
+          rclone copy "$GITHUB_WORKSPACE/output" "dubdrive:" --include "DUB-LEDGER-$EDITION-12.1*" --drive-chunk-size 64M --retries 10 --low-level-retries 20 --retries-sleep 10s --transfers 2 --checkers 4
