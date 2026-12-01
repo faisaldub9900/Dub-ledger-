@@ -212,7 +212,10 @@ jobs:
           EDITION: ${{ matrix.edition }}
         run: |
           set -euo pipefail
-          test -n "$GDRIVE_SERVICE_ACCOUNT_JSON" || { echo "Add GDRIVE_SERVICE_ACCOUNT_JSON as a repository secret before enabling Drive upload."; exit 1; }
+          if [ -z "${GDRIVE_SERVICE_ACCOUNT_JSON:-}" ]; then
+            echo "Google Drive secret missing; skipping optional upload."
+            exit 0
+          fi
           apt-get update
           apt-get install -y rclone
           umask 077
