@@ -1,0 +1,46 @@
+name: Split DUB LEDGER Pro 12.1 into mobile parts
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/split-pro-into-parts.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  split-pro:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download original Pro artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p source
+          gh run download 46373368165 --repo "${GITHUB_REPOSITORY}" --name "DUB-LEDGER-Pro-12.1-ISO" --dir source
+      - name: Split ISO into numbered 450 MiB parts
+        id: split
+        run: |
+          set -euo pipefail
+          FILE="$(find source -type f -printf '%s %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+          test -n "$FILE"
+          mkdir -p output
+          BASENAME="$(basename "$FILE")"
+          split -b 450M -d -a 2 "$FILE" "output/DUB-LEDGER-Pro-12.1-${BASENAME}.part-"
+          (
+            cd output
+            sha256sum DUB-LEDGER-Pro-12.1-*.part-* > SHA256SUMS.txt
+            printf '%s\n' "Join on Linux/macOS: cat DUB-LEDGER-Pro-12.1-*.part-* > ${BASENAME}" "Join on Windows PowerShell: cmd /c copy /b DUB-LEDGER-Pro-12.1-*.part-* ${BASENAME}" > JOIN-INSTRUCTIONS.txt
+          )
+          echo "Original file: $BASENAME"
+          ls -lh output
+      - name: Upload numbered parts (90-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: DUB-LEDGER-Pro-12.1-PARTS-01-AND-ONWARD
+          path: output/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
