@@ -1,4 +1,4 @@
-name: Split DUB LEDGER Pro 12.1 into mobile parts
+name: Split DUB LEDGER Pro 12.1 into individual mobile downloads
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   split-pro:
@@ -18,29 +18,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           mkdir -p source
           gh run download 46373368165 --repo "${GITHUB_REPOSITORY}" --name "DUB-LEDGER-Pro-12.1-ISO" --dir source
       - name: Split ISO into numbered 450 MiB parts
-        id: split
         run: |
           set -euo pipefail
-          FILE="$(find source -type f -printf '%s %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+          FILE="$(find source -type f -printf '%s %p\\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
           test -n "$FILE"
           mkdir -p output
           BASENAME="$(basename "$FILE")"
-          split -b 450M -d -a 2 "$FILE" "output/DUB-LEDGER-Pro-12.1-${BASENAME}.part-"
+          split -b 450M -d -a 2 "$FILE" "output/DUB-LEDGER-Pro-12.1-PART-"
           (
             cd output
-            sha256sum DUB-LEDGER-Pro-12.1-*.part-* > SHA256SUMS.txt
-            printf '%s\n' "Join on Linux/macOS: cat DUB-LEDGER-Pro-12.1-*.part-* > ${BASENAME}" "Join on Windows PowerShell: cmd /c copy /b DUB-LEDGER-Pro-12.1-*.part-* ${BASENAME}" > JOIN-INSTRUCTIONS.txt
+            sha256sum DUB-LEDGER-Pro-12.1-PART-* > SHA256SUMS.txt
+            printf '%s\\n' "Join on Windows: copy /b DUB-LEDGER-Pro-12.1-PART-* ${BASENAME}" "On Android, use a file-joining app supporting binary concatenation and select PART-00, PART-01, and the remaining parts in order." > JOIN-INSTRUCTIONS.txt
+            printf '%s\\n' "$BASENAME" > ORIGINAL-ISO-FILENAME.txt
           )
-          echo "Original file: $BASENAME"
+          echo "Created numbered parts:"
           ls -lh output
-      - name: Upload numbered parts (90-day retention)
-        uses: actions/upload-artifact@v4
-        with:
-          name: DUB-LEDGER-Pro-12.1-PARTS-01-AND-ONWARD
-          path: output/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 90
+      - name: Publish each part as a separate downloadable release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="dub-ledger-pro-12.1-parts"
+          gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "${GITHUB_REPOSITORY}" \
+              --title "DUB LEDGER Pro 12.1 — Mobile Parts" \
+              --notes "Download every PART file separately, in numeric order. Keep all parts in one folder. Also download SHA256SUMS.txt and JOIN-INSTRUCTIONS.txt."
+          gh release upload "$TAG" output/DUB-LEDGER-Pro-12.1-PART-* output/SHA256SUMS.txt output/JOIN-INSTRUCTIONS.txt output/ORIGINAL-ISO-FILENAME.txt --repo "${GITHUB_REPOSITORY}" --clobber
