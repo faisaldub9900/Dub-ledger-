@@ -24,7 +24,7 @@ jobs:
       - name: Split ISO into numbered 450 MiB parts
         run: |
           set -euo pipefail
-          FILE="$(find source -type f -printf '%s %p\\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+          FILE="$(find source -type f -name '*.iso' -print -quit)"
           test -n "$FILE"
           mkdir -p output
           BASENAME="$(basename "$FILE")"
@@ -32,7 +32,7 @@ jobs:
           (
             cd output
             sha256sum DUB-LEDGER-Pro-12.1-PART-* > SHA256SUMS.txt
-            printf '%s\\n' "Join on Windows: copy /b DUB-LEDGER-Pro-12.1-PART-* ${BASENAME}" "On Android, use a file-joining app supporting binary concatenation and select PART-00, PART-01, and the remaining parts in order." > JOIN-INSTRUCTIONS.txt
+            printf '%s\\n' "Join on Windows: copy /b DUB-LEDGER-Pro-12.1-PART-* ${BASENAME}" "On Android, use a binary file-joining app and select PART-00, PART-01, then the remaining parts in order." > JOIN-INSTRUCTIONS.txt
             printf '%s\\n' "$BASENAME" > ORIGINAL-ISO-FILENAME.txt
           )
           echo "Created numbered parts:"
